@@ -1,0 +1,270 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'jharish78611@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminEntry(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 160
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDocType(t) {
+      return t in ['Passport', 'Driver License', 'National ID', 'Residence Permit'];
+    }
+
+    function isValidMimeType(m) {
+      return m in ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+    }
+
+    function isValidStatus(s) {
+      return s in ['Pending', 'Under Review', 'Approved', 'Rejected'];
+    }
+
+    function isValidEventFromStatus(s) {
+      return s in ['None', 'Pending', 'Under Review', 'Approved', 'Rejected'];
+    }
+
+    function isValidVerification(data, verificationId) {
+      return data.keys().hasAll([
+          'id', 'referenceCode', 'userId', 'applicantName', 'applicantEmail',
+          'documentType', 'documentId', 'documentName', 'documentMimeType',
+          'documentSizeBytes', 'documentSha256', 'applicantNotes',
+          'status', 'adminRemarks', 'reviewedByEmail', 'submittedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'referenceCode', 'userId', 'applicantName', 'applicantEmail',
+          'documentType', 'documentId', 'documentName', 'documentMimeType',
+          'documentSizeBytes', 'documentSha256', 'applicantNotes',
+          'status', 'adminRemarks', 'reviewedByEmail', 'submittedAt', 'updatedAt', 'reviewedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == verificationId
+        && data.referenceCode is string && data.referenceCode.size() >= 6 && data.referenceCode.size() <= 32
+        && data.referenceCode.matches('^CP-[0-9]{4}-[A-Z0-9]{4,8}$')
+        && isValidId(data.userId)
+        && data.applicantName is string && data.applicantName.size() >= 2 && data.applicantName.size() <= 100
+        && data.applicantEmail is string && data.applicantEmail.size() >= 3 && data.applicantEmail.size() <= 160
+        && isValidDocType(data.documentType)
+        && isValidId(data.documentId)
+        && data.documentName is string && data.documentName.size() >= 1 && data.documentName.size() <= 160
+        && isValidMimeType(data.documentMimeType)
+        && data.documentSizeBytes is number && data.documentSizeBytes >= 1 && data.documentSizeBytes <= 8388608
+        && data.documentSha256 is string && data.documentSha256.size() == 64 && data.documentSha256.matches('^[a-f0-9]{64}$')
+        && data.applicantNotes is string && data.applicantNotes.size() <= 500
+        && isValidStatus(data.status)
+        && data.adminRemarks is string && data.adminRemarks.size() <= 500
+        && data.reviewedByEmail is string && data.reviewedByEmail.size() <= 160
+        && data.submittedAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('reviewedAt' in data) || data.reviewedAt is timestamp);
+    }
+
+    function isValidVerificationEvent(data, verificationId, eventId) {
+      return data.keys().hasAll([
+          'id', 'verificationId', 'actorUid', 'actorEmail',
+          'actorRole', 'fromStatus', 'toStatus', 'note', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'verificationId', 'actorUid', 'actorEmail',
+          'actorRole', 'fromStatus', 'toStatus', 'note', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == eventId
+        && isValidId(data.verificationId)
+        && data.verificationId == verificationId
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160
+        && data.actorRole in ['user', 'admin']
+        && isValidEventFromStatus(data.fromStatus)
+        && isValidStatus(data.toStatus)
+        && data.note is string && data.note.size() <= 500
+        && data.createdAt is timestamp
+        && data.createdAt == request.time;
+    }
+
+    // --- Collection: /users/{userId} (PII isolated) ---
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']))
+          || (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    // --- Collection: /admins/{userId} ---
+    match /admins/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isBootstrappedAdmin()
+        && isValidId(userId)
+        && isValidAdminEntry(incoming(), userId)
+        && incoming().grantedBy == request.auth.token.email
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isBootstrappedAdmin() && isValidId(userId);
+    }
+
+    // --- Collection: /verifications/{verificationId} ---
+    match /verifications/{verificationId} {
+      allow get: if isVerifiedUser() && isValidId(verificationId) && (
+        existing().userId == request.auth.uid || isAdmin()
+      );
+
+      allow list: if isVerifiedUser() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(verificationId)
+        && isValidVerification(incoming(), verificationId)
+        && incoming().userId == request.auth.uid
+        && incoming().applicantEmail == request.auth.token.email
+        && incoming().status == 'Pending'
+        && incoming().adminRemarks == ''
+        && incoming().reviewedByEmail == ''
+        && !('reviewedAt' in incoming())
+        && incoming().submittedAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(verificationId)
+        && isValidVerification(incoming(), verificationId)
+        && incoming().id == existing().id
+        && incoming().referenceCode == existing().referenceCode
+        && incoming().userId == existing().userId
+        && incoming().applicantName == existing().applicantName
+        && incoming().applicantEmail == existing().applicantEmail
+        && incoming().documentType == existing().documentType
+        && incoming().documentId == existing().documentId
+        && incoming().documentName == existing().documentName
+        && incoming().documentMimeType == existing().documentMimeType
+        && incoming().documentSizeBytes == existing().documentSizeBytes
+        && incoming().documentSha256 == existing().documentSha256
+        && incoming().applicantNotes == existing().applicantNotes
+        && incoming().submittedAt == existing().submittedAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().reviewedByEmail == request.auth.token.email
+        && incoming().reviewedAt == request.time
+        && incoming().status in ['Under Review', 'Approved', 'Rejected']
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'adminRemarks', 'reviewedByEmail', 'reviewedAt', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(verificationId);
+
+      // --- Subcollection: /verifications/{verificationId}/events/{eventId} ---
+      match /events/{eventId} {
+        allow get: if isVerifiedUser() && isValidId(verificationId) && isValidId(eventId) && (
+          get(/databases/$(database)/documents/verifications/$(verificationId)).data.userId == request.auth.uid
+          || isAdmin()
+        );
+
+        allow list: if isVerifiedUser() && isValidId(verificationId) && (
+          get(/databases/$(database)/documents/verifications/$(verificationId)).data.userId == request.auth.uid
+          || isAdmin()
+        );
+
+        allow create: if isVerifiedUser()
+          && isValidId(verificationId)
+          && isValidId(eventId)
+          && isValidVerificationEvent(incoming(), verificationId, eventId)
+          && incoming().actorEmail == request.auth.token.email
+          && (
+            (
+              incoming().actorRole == 'user'
+              && incoming().fromStatus == 'None'
+              && incoming().toStatus == 'Pending'
+              && getAfter(/databases/$(database)/documents/verifications/$(verificationId)).data.userId == request.auth.uid
+            )
+            || (
+              incoming().actorRole == 'admin'
+              && isAdmin()
+              && incoming().toStatus in ['Under Review', 'Approved', 'Rejected']
+              && existsAfter(/databases/$(database)/documents/verifications/$(verificationId))
+            )
+          );
+
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}

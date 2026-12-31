@@ -1,0 +1,6 @@
+{
+  "name": "ClearPass ID",
+  "description": "Secure cloud identity verification portal with document upload, progress tracking, and protected admin review.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
